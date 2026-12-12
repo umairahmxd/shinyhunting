@@ -1,15 +1,23 @@
 # Shiny Counter (auto soft-reset counter)
 
-Your phone films the 3DS and the PC adds +1 every time the **Continue menu** comes back, so the counter goes up on every soft reset without you touching the PC.
+Your phone films the 3DS and the PC adds +1 every time the title menu (**CONTINUE / NEW GAME**) comes back, so the counter goes up on every soft reset without you touching the PC.
 
 ## What it's actually tracking
 It **can't see your button presses**. A 3DS running a DS game through TWiLight Menu can't send anything to the PC, so the phone camera watches instead:
 
-1. The phone is just a camera. It sends what it sees to the PC about 8 times a second.
-2. On the PC tracker, you draw a **box** around the 3DS screen on the live camera.
-3. While the Continue menu is on screen, you press **Set marker**. That saves a small picture of what's in the box. This picture is the "marker".
-4. Every picture from the phone gets compared with the marker. That gives a **match %**: 100% is identical, other screens score much lower.
-5. When the match goes **past the line** again after being gone, that's one reset: **+1**.
+1. The phone is just a camera. It sends what it sees to the PC.
+2. On the PC tracker, you draw a **box** around the 3DS bottom screen.
+3. The PC **reads the words** in the box (Windows' built-in text recognition). A line that says **CONTINUE** or **NEW GAME** on its own means the title menu. "Would you like to continue?" doesn't count.
+4. The first time it reads them, it also saves a small picture of the menu by itself. If the camera is too blurry to read the words, that picture still recognises the menu.
+5. When the menu comes back after being gone, that's one reset: **+1**.
+
+The tracker shows what it's reading live, under the camera.
+
+## Install (once)
+```
+python -m pip install -r requirements.txt
+```
+Reading the words needs Windows 10 or 11.
 
 ## Start it
 1. Double-click **start.bat**. The tracker opens on the PC.
@@ -20,22 +28,23 @@ It **can't see your button presses**. A 3DS running a DS game through TWiLight M
 4. The phone warns the page isn't private. That's just this PC's homemade certificate.
    - Chrome: tap **Advanced → Proceed**.
    - Safari: tap **Show Details → visit this website**.
-5. Tap **Start camera** and allow the camera. Lean the phone so it sees the 3DS screen, and leave it there.
+5. Tap **Start camera** and allow the camera.
 
 The tracker's top-right corner says **Phone · connected** once the phone gets through.
 
-## Set up (on the PC tracker, next to the camera)
-1. **Box:** drag on the camera picture to draw a box around the 3DS screen that shows the Continue menu. Keep it **tight**: just the screen, not your hands, the table or the 3DS shell.
-2. **Marker:** go to the Continue menu and press **Set marker**.
-3. **Line:** soft reset once. When the Continue menu is back, press **Set line**. It puts the line a bit under what the Continue menu is matching right now, so every reset gets past it.
+## Set up (on the PC tracker)
+1. **Phone:** hold it close to the 3DS **bottom screen** (the one that says CONTINUE), so that screen fills most of the picture and is sharp. Rest it on something so it stays put.
+2. **Box:** drag on the camera picture to draw a box around the bottom screen.
+3. **Menu:** go to the title menu. As soon as it reads CONTINUE or NEW GAME, it learns the menu by itself. That first time doesn't count; every reset after it does.
 
-The box, marker and line are saved, so next time it's ready to go. If the phone or 3DS moves a lot, draw the box again and redo steps 2 and 3.
+The box and the menu picture are saved, so next time it's ready to go. Draw the box again if the phone moves a lot.
 
 ## If it's not counting right
-Watch the **match bar** under the camera. The line is the little tick on it.
-- On the Continue menu, the bar has to go **past the line**. If it doesn't, go to the Continue menu and press **Set line** again.
-- Everywhere else, the bar has to stay **under the line**. Under the marker picture it says what the Continue menu last matched and how high everything else got. If those two are close, the box is too big. Draw it tighter, then set the marker and line again.
-- You can also drag **Match needed** yourself.
+- **Look at READS under the camera.** On the title menu it should show **CONTINUE** highlighted.
+  - It reads nothing: move the phone closer, or make the picture sharper.
+  - Still can't read it: go to the title menu and press **This is the menu**.
+- **Menu words:** if your game says something else (ROM hacks), type its menu words there, separated by commas.
+- **Set line:** sets how close the menu picture has to match. Press it while the menu is on screen. Under the menu picture you can see how high the menu and everything else match.
 - **Min. time between resets** (6 s) stops it from double-counting.
 - **Pause** stops counting, for when you're not resetting.
 
@@ -46,4 +55,4 @@ Watch the **match bar** under the camera. The line is the little tick on it.
 - Keyboard: Space or + adds one, - takes one away.
 - **OBS:** add a Browser source with `http://localhost:8080/tracker?overlay` (transparent, just the Pokémon and count), or a Text source reading `count.txt`.
 
-The count is saved in `hunt.json` and the box, marker and line in `detector.json`, so closing the window doesn't lose them. Needs Python with `numpy` and `Pillow` (`pip install numpy pillow`).
+The count is saved in `hunt.json` and the box and menu picture in `detector.json`, so closing the window doesn't lose them.

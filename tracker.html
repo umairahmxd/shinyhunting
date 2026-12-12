@@ -15,7 +15,7 @@
   .conn.ok { color: var(--text); }
   .conn.ok::before { background: var(--white); border-color: var(--white); }
 
-  .grid { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 44px 28px 24px;
+  .grid { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 44px 28px;
           display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 52px; align-items: start; }
   @media (max-width: 980px) { .grid { grid-template-columns: 1fr; gap: 36px; } }
 
@@ -105,6 +105,7 @@
   #camPct { text-align: right; font: 600 13px var(--mono); }
   .det-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 14px; }
   .det-btns .btn { padding: 13px 8px; }
+  .det-btns .btn:disabled { opacity: .35; cursor: default; }
   .det-sets { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; padding: 0 4px; }
   .set .lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
   .set .lbl b { color: var(--text); font: 600 13px var(--mono); }
@@ -117,13 +118,19 @@
   .thumb.has { border: 1px solid var(--line-2); }
   .looking .txt { color: var(--muted); font-size: 14px; margin-top: 6px; }
   .looking .txt b { color: var(--text); font-weight: 600; }
-
-  .foot { text-align: center; padding: 18px; color: var(--dim); }
+  .reads { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; font: 600 11px var(--mono); letter-spacing: .06em; color: var(--dim); }
+  .reads[hidden] { display: none; }
+  .reads .w { padding: 3px 6px; border: 1px solid var(--line-2); border-radius: 4px; color: var(--muted); }
+  .reads .w.hit { background: #fff; border-color: #fff; color: #000; }
+  .words { display: flex; gap: 12px; align-items: center; margin: 14px 4px 0; color: var(--muted); font-size: 13px; }
+  .words input { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px;
+                 padding: 9px 11px; font: 600 13px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+  .words input:focus { outline: none; border-color: var(--muted); }
 
   /* ?overlay: just the Pokémon name and the number, on a transparent background (OBS browser source) */
   html.overlay, html.overlay body { background: transparent; }
   body.overlay .bar, body.overlay .cam, body.overlay .stats, body.overlay .controls, body.overlay .controls-2,
-  body.overlay .foot, body.overlay .change, body.overlay .sprite-box { display: none; }
+  body.overlay .change, body.overlay .sprite-box { display: none; }
   body.overlay .grid { display: block; padding: 24px; }
   body.overlay .count { margin-top: 18px; }
   body.overlay .target-name, body.overlay .count, body.overlay .eyebrow { color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.85), 0 0 2px #000; }
@@ -186,8 +193,8 @@
     <div class="cam-view" id="camView">
       <img class="feed" id="camImg" alt="Live view from the phone camera">
       <div class="cam-box" id="camBox"><span class="cam-tag" id="camTag"></span></div>
-      <div class="cam-draw" id="camDraw" title="Drag to draw the box around the 3DS screen"></div>
-      <div class="cam-hint">Drag a box around the 3DS screen</div>
+      <div class="cam-draw" id="camDraw" title="Drag to draw the box around the 3DS bottom screen"></div>
+      <div class="cam-hint">Drag a box around the bottom screen</div>
       <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
       <div class="hud tl"><span class="rec"></span>Rec</div>
       <div class="hud tr num" id="clock"></div>
@@ -198,13 +205,13 @@
     </div>
 
     <div class="cam-meter">
-      <span class="eyebrow">Match</span>
+      <span class="eyebrow">Menu match</span>
       <div class="meter"><div class="fill" id="camFill"></div><div class="tick" id="camTick" style="left:80%"></div></div>
       <span class="num" id="camPct">—</span>
     </div>
 
     <div class="det-btns">
-      <button class="btn" id="markBtn" type="button">Set marker</button>
+      <button class="btn" id="menuBtn" type="button">This is the menu</button>
       <button class="btn" id="lineBtn" type="button">Set line</button>
       <button class="btn" id="pauseBtn" type="button">Pause</button>
     </div>
@@ -214,16 +221,18 @@
       <label class="set"><span class="lbl"><span>Min. time between resets</span><b id="cdVal">6 s</b></span>
         <input type="range" id="cdRange" min="1" max="30" step="1"></label>
     </div>
+    <label class="words"><span>Menu words</span><input id="wordsIn" spellcheck="false" autocomplete="off" placeholder="CONTINUE, NEW GAME"></label>
     <div class="note" id="note"></div>
 
     <div class="looking">
       <div class="thumb" id="thumb">NONE</div>
-      <div><div class="eyebrow" id="stepLbl">Looking for</div><div class="txt" id="lookTxt"></div></div>
+      <div>
+        <div class="eyebrow" id="stepLbl">Looking for</div><div class="txt" id="lookTxt"></div>
+        <div class="reads" id="reads" hidden></div>
+      </div>
     </div>
   </section>
 </main>
-
-<footer class="foot eyebrow">Space or + adds one · − takes one away · OBS overlay: /tracker?overlay</footer>
 
 <script src="/pokemon.js"></script>
 <script>
@@ -233,7 +242,7 @@ if (new URLSearchParams(location.search).has("overlay")) {
   document.body.classList.add("overlay");
 }
 
-const STATUS = { nobox: "No box", nomarker: "No marker", waiting: "Scanning", spotted: "Match", counted: "Counted", paused: "Paused" };
+const STATUS = { nobox: "No box", nomenu: "Learning", waiting: "Scanning", spotted: "Menu", counted: "Counted", paused: "Paused" };
 let st = null, shown = null, camLive = false, markerV = -1, offKey = "", drawing = null, noteTimer = 0;
 
 function bump(el, cls = "bump") { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
@@ -323,10 +332,13 @@ function renderCam(s) {
   } else offKey = "";
 
   // the box and the match
-  const hasMarker = !!d.has_marker;
+  const hasMenu = !!d.has_menu;
+  const rd = d.read || {};
+  const readNow = live && rd.age != null && rd.age < 2;
+  const readWord = readNow ? rd.word : null;
   const score = typeof d.score === "number" ? d.score : -1;
   const thr = d.thr || 0.8;
-  const hit = hasMarker && score >= thr;
+  const hit = live && (d.status === "spotted" || d.status === "counted");
   const box = $("camBox");
   if (!drawing) {
     if (d.box) {
@@ -336,11 +348,11 @@ function renderCam(s) {
     } else box.classList.remove("show");
   }
   box.classList.toggle("hit", hit);
-  $("camTag").textContent = (STATUS[d.status] || "Scanning").toUpperCase() + (hasMarker && live ? " " + pct(score) : "");
-  $("camFill").style.width = (hasMarker ? Math.max(0, score) * 100 : 0) + "%";
-  $("camFill").classList.toggle("on", hit);
+  $("camTag").textContent = readWord ? `READ “${readWord}”` : (STATUS[d.status] || "Scanning").toUpperCase() + (hasMenu && live ? " " + pct(score) : "");
+  $("camFill").style.width = (hasMenu ? Math.max(0, score) * 100 : 0) + "%";
+  $("camFill").classList.toggle("on", hasMenu && score >= thr);
   $("camTick").style.left = thr * 100 + "%";
-  $("camPct").textContent = hasMarker && live ? pct(score) : "—";
+  $("camPct").textContent = hasMenu && live ? pct(score) : "—";
 
   // controls
   if (document.activeElement !== $("thrRange")) $("thrRange").value = Math.round(thr * 100);
@@ -349,27 +361,52 @@ function renderCam(s) {
   $("cdVal").textContent = (d.cd || 6) + " s";
   $("pauseBtn").textContent = d.paused ? "Resume" : "Pause";
   $("pauseBtn").classList.toggle("on", !!d.paused);
-  $("markBtn").textContent = hasMarker ? "Set marker again" : "Set marker";
-  $("markBtn").classList.toggle("primary", !!d.box && !hasMarker);
-  $("lineBtn").classList.toggle("primary", hasMarker && !d.line_set);
+  $("lineBtn").disabled = !hasMenu;
+  const wordsIn = $("wordsIn");
+  if (document.activeElement !== wordsIn) wordsIn.value = (d.words || []).join(", ");
+  const words = (d.words || ["CONTINUE"]).map(w => `<b>${w}</b>`).join(" or ");
 
-  // marker picture
+  // the menu picture
   if (s.marker_v !== markerV) {
     markerV = s.marker_v;
     const t = $("thumb");
-    if (hasMarker && markerV > 0) { t.style.backgroundImage = `url(/marker.jpg?v=${markerV})`; t.classList.add("has"); t.textContent = ""; }
+    if (hasMenu && markerV > 0) { t.style.backgroundImage = `url(/marker.jpg?v=${markerV})`; t.classList.add("has"); t.textContent = ""; }
     else { t.style.backgroundImage = ""; t.classList.remove("has"); t.textContent = "NONE"; }
   }
 
+  // what it can read right now
+  const reads = $("reads");
+  reads.hidden = !d.box || !live || !rd.on;
+  if (!reads.hidden) {
+    reads.replaceChildren();
+    const lbl = document.createElement("span"); lbl.textContent = "READS"; reads.appendChild(lbl);
+    const lines = readNow ? rd.lines || [] : [];
+    if (!lines.length) { const n = document.createElement("span"); n.textContent = "nothing yet"; reads.appendChild(n); }
+    for (const l of lines.slice(0, 8)) {
+      const w = document.createElement("span");
+      w.className = "w" + (readWord && l === rd.hit_line ? " hit" : "");
+      w.textContent = l;
+      reads.appendChild(w);
+    }
+  }
+
   // what to do next
+  const cantRead = rd.on && (rd.ok_age == null || rd.ok_age > 6);
   let step, txt;
-  if (!d.box) { step = "Step 1 of 3 · Box"; txt = "<b>Drag on the camera</b> to draw a box around the 3DS screen that shows the Continue menu. Keep it tight: just the screen, not your hands or the table."; }
-  else if (!hasMarker) { step = "Step 2 of 3 · Marker"; txt = "Go to the <b>Continue menu</b>, then press <b>Set marker</b>."; }
-  else if (!d.line_set) { step = "Step 3 of 3 · Line"; txt = "Soft reset once. When the Continue menu is back, press <b>Set line</b> so it always gets past the line."; }
-  else {
-    step = d.paused ? "Paused" : "Looking for";
-    txt = "Every time this screen comes back, that's <b>+1</b>.";
-    if (d.marker_score > -1) txt += ` Continue last matched <b>${pct(d.marker_score)}</b>.`;
+  if (!d.box) {
+    step = "Step 1 of 2 · Box";
+    txt = "<b>Drag on the camera</b> to draw a box around the 3DS <b>bottom screen</b> (the one that says CONTINUE). Get the phone close so that screen fills most of the picture.";
+  } else if (!hasMenu) {
+    step = "Step 2 of 2 · Menu";
+    if (!rd.on) txt = "Reading words isn't installed (run <b>python -m pip install -r requirements.txt</b>). Until then: go to the title menu and press <b>This is the menu</b>.";
+    else {
+      txt = `Go to the title menu. As soon as it reads ${words}, it learns the menu by itself.`;
+      if (live && cantRead) txt += " <b>It can't read any words yet:</b> move the phone closer and make sure the picture is sharp. Or press <b>This is the menu</b> while the menu is showing.";
+    }
+  } else {
+    step = d.paused ? "Paused" : "Looking for the menu";
+    txt = `Every time the menu comes back, that's <b>+1</b>. It counts when it reads ${words}, or when the menu picture matches past the line.`;
+    if (d.menu_score > -1) txt += ` Menu last matched <b>${pct(d.menu_score)}</b>.`;
     if (d.away_peak > -1) txt += ` Everything else: up to <b>${pct(d.away_peak)}</b>.`;
   }
   if (!live) txt = "Start the camera on the phone. " + txt;
@@ -424,14 +461,17 @@ $("odds").onchange = e => {
 };
 
 // ---------------------------------------------------------------- detection controls
-$("markBtn").onclick = async () => {
-  const r = await post("/det/marker");
-  if (r) note("Marker saved. Now soft reset once, and when the Continue menu is back, press <b>Set line</b>.");
+$("menuBtn").onclick = async () => {
+  if (!confirm("Is the title menu (CONTINUE / NEW GAME) on the 3DS screen right now?")) return;
+  const r = await post("/det/menu");
+  if (r) note("Got it, that's the menu now. Every time it comes back, that's <b>+1</b>.");
 };
 $("lineBtn").onclick = async () => {
   const r = await post("/det/line");
-  if (r) note(`Line set to <b>${Math.round(r.det.thr * 100)}%</b>, under what the Continue menu is matching right now, so it still gets past it if the 3DS moves a bit.` + (r.warning ? ` ${r.warning}` : ""), 14000);
+  if (r) note(`Line set to <b>${Math.round(r.det.thr * 100)}%</b>, under what the menu is matching right now, so it still gets past it if the 3DS moves a bit.` + (r.warning ? ` ${r.warning}` : ""), 14000);
 };
+$("wordsIn").onchange = e => { post("/det", { words: e.target.value }); };
+$("wordsIn").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
 $("pauseBtn").onclick = () => post("/det", { paused: !(st && st.det && st.det.paused) });
 $("thrRange").oninput = e => { $("thrVal").textContent = e.target.value + "%"; $("camTick").style.left = e.target.value + "%"; };
 $("thrRange").onchange = e => { post("/det", { thr: e.target.value / 100 }); e.target.blur(); };
@@ -463,9 +503,8 @@ drawLayer.addEventListener("pointerup", async () => {
   $("camBox").classList.remove("drawing");
   drawing = null;
   if (!b || b.w < 0.03 || b.h < 0.03) { if (st) render(st); return; }
-  if (st && st.det && st.det.has_marker && !confirm("Drawing a new box clears the marker, so you'll need to set it again. OK?")) { render(st); return; }
   const r = await post("/det", { box: b });
-  if (r) note("Box saved. Now go to the <b>Continue menu</b> and press <b>Set marker</b>.");
+  if (r) note("Box saved. Now go to the title menu: it learns it as soon as it reads the menu words.");
 });
 
 document.addEventListener("keydown", e => {

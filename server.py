@@ -2,8 +2,9 @@
 Shiny Hunt Counter
 ------------------
 Runs on the PC. The phone is just a camera pointed at the 3DS: it sends
-pictures here, and this program watches them. Every time the screen you
-marked (the Continue menu) comes back after a soft reset, the count goes up.
+pictures here, and this program reads the words on the 3DS screen. Every
+time the title menu (CONTINUE / NEW GAME) comes back after a soft reset,
+the count goes up.
 
   python server.py
 
@@ -12,8 +13,11 @@ written to count.txt (handy for an OBS text source).
 """
 
 import argparse
+import asyncio
+import difflib
 import io
 import json
+import re
 import shutil
 import socket
 import ssl
@@ -28,6 +32,16 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+try:  # Windows' built-in text recognition (pip install -r requirements.txt)
+    from winrt.windows.globalization import Language
+    from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+    from winrt.windows.media.ocr import OcrEngine
+    from winrt.windows.storage.streams import DataWriter
+
+    OCR = OcrEngine.try_create_from_language(Language("en-US")) or OcrEngine.try_create_from_user_profile_languages()
+except Exception:
+    OCR = None
 
 HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "hunt.json"
@@ -46,7 +60,6 @@ FILES = {
 
 lock = threading.Lock()
 state = {"count": 0, "name": "", "dex": None, "odds": 8192, "last_hit": 0}
-session = {"resets": 0, "first": 0, "last": 0}
 phone = {"seen": 0, "url": ""}
 
 cam_cond = threading.Condition()
@@ -56,25 +69,42 @@ marker = {"jpg": None, "v": 0}
 
 # ================================================================ detection
 #
-# The marker is a tiny 32x24 grayscale picture of what's inside the box.
-# Each frame it's searched for in a bigger area around the box (and at a few
-# zoom levels), so a 3DS that moves a bit in your hands still matches. The
-# score is a normalised correlation: 100% = identical, ~0% = unrelated.
+# Two things watch the box around the 3DS screen:
+#
+#  1. Reading. Windows' text recognition reads the words in the box. A line
+#     that says CONTINUE or NEW GAME (and nothing else) means the title menu.
+#     "Would you like to continue?" doesn't count: the word has to be on its own.
+#
+#  2. The menu picture. The first time it reads those words, it saves a tiny
+#     32x24 picture of the box. Camera blur can stop the reading, so every
+#     frame is also compared with that picture (100% = same, other screens
+#     score much lower). The picture only ever comes from a screen where the
+#     words were read, or from you pressing "This is the menu", so it can't
+#     end up being some random screen.
 
 RW, RH, PAD = 32, 24, 8
 SW, SH, N = RW + 2 * PAD, RH + 2 * PAD, RW * RH
 SCALES = (0.9, 1.0, 1.1)
 MIN_VAR = 1600.0  # below this the patch is basically a blank screen
+DEFAULT_WORDS = ["CONTINUE", "NEW GAME"]
+DEFAULT_THR = 0.8
 
-det_lock = threading.Lock()
-det = {"box": None, "ref": None, "thr": 0.8, "cd": 6, "paused": False, "line_set": False}
-run = {}
+det_lock = threading.RLock()
+det = {"box": None, "ref": None, "thr": DEFAULT_THR, "cd": 6, "paused": False, "line_set": False,
+       "words": list(DEFAULT_WORDS), "menu_from": None}
+run = {"gray": None}
+
+ocr_cond = threading.Condition()
+ocr_job = {"seq": 0, "gray": None, "jpg": None, "t": 0.0}
 
 
 def reset_run():
-    run.update(armed=False, match_frames=0, unmatched_since=time.time(), last_count=0.0,
-               score=-1.0, status="nobox", away_peak=-1.0, pending=deque(), last_match=0.0,
-               visit_peak=-1.0, last_visit=-1.0, recent=deque(maxlen=8), gray=None)
+    gray = run.get("gray")
+    run.clear()
+    run.update(gray=gray, armed=False, menu_frames=0, gone_since=time.time(), last_count=0.0,
+               score=-1.0, status="nobox", away_peak=-1.0, pending=deque(), last_menu=0.0,
+               visit_peak=-1.0, last_visit=-1.0, recent=deque(maxlen=8),
+               read_lines=[], read_word=None, read_line=None, read_t=0.0, read_hit_t=0.0, read_ok_t=0.0)
 
 
 reset_run()
@@ -114,114 +144,112 @@ def match_score(g, ref):
     return float((dot[ok] / np.sqrt(var[ok])).max())
 
 
-def process_frame(jpg):
-    """Look at one picture from the phone. Returns True if it's a new reset."""
-    gray = Image.open(io.BytesIO(jpg)).convert("L")
-    now = time.time()
-    with det_lock:
-        run["gray"] = gray
-        box, ref = det["box"], det["ref"]
-        if not box:
-            run.update(score=-1.0, status="nobox")
-            return False
-        if ref is None:
-            run.update(score=-1.0, status="nomarker")
-            return False
-
-        s = max(match_score(sample(gray, box, k), ref) for k in SCALES)
-        r = run
-        r["score"] = s
-        r["recent"].append(s)
-        is_match = s >= det["thr"]
-        if is_match:
-            r["match_frames"] += 1
-            r["unmatched_since"] = 0
-            r["pending"].clear()  # those were the marker screen fading in
-            r["last_match"] = now
-            r["visit_peak"] = max(r["visit_peak"], s)
-        else:
-            if r["visit_peak"] > -1:
-                r["last_visit"], r["visit_peak"] = r["visit_peak"], -1.0
-            r["match_frames"] = 0
-            if not r["unmatched_since"]:
-                r["unmatched_since"] = now
-            if now - r["last_match"] > 1.5:  # skip the marker screen fading out
-                r["pending"].append((now, s))
-        # a score only counts as "somewhere else" if no match followed within 2 s
-        while r["pending"] and now - r["pending"][0][0] > 2.0:
-            r["away_peak"] = max(r["away_peak"], r["pending"].popleft()[1])
-
-        # once the marker screen has been gone for a second, get ready for the next reset
-        if not r["armed"] and not is_match and now - r["unmatched_since"] > 1.0:
-            r["armed"] = True
-        new_reset = False
-        if r["armed"] and not det["paused"] and r["match_frames"] >= 3 and now - r["last_count"] > det["cd"]:
-            r["armed"] = False
-            r["last_count"] = now
-            new_reset = True
-        if det["paused"]:
-            r["status"] = "paused"
-        elif is_match:
-            r["status"] = "spotted" if r["armed"] else "counted"
-        else:
-            r["status"] = "waiting"
-        return new_reset
+def picture_score(gray, box, ref):
+    return max(match_score(sample(gray, box, k), ref) for k in SCALES)
 
 
-def det_public():
-    with det_lock:
-        visit = max(run["visit_peak"], run["last_visit"])
-        return {
-            "box": det["box"], "thr": det["thr"], "cd": det["cd"], "paused": det["paused"],
-            "line_set": det["line_set"], "has_marker": det["ref"] is not None,
-            "score": run["score"], "status": run["status"],
-            "away_peak": run["away_peak"], "marker_score": visit,
-        }
+# ---------------------------------------------------------------- reading the words
+
+def clean_text(t):
+    return re.sub(r"[^A-Z0-9]+", " ", t.upper()).strip()
 
 
-def save_det():
-    data = {k: det[k] for k in ("box", "thr", "cd", "line_set")}
-    data["ref"] = det["ref"].round(6).tolist() if det["ref"] is not None else None
-    DET_FILE.write_text(json.dumps(data), encoding="utf-8")
+def find_menu_word(lines, words):
+    """(menu word, the line that says it) if a line says just that word (a misread letter or two is fine)."""
+    for line in lines:
+        text = clean_text(line)
+        if not text:
+            continue
+        got = text.split()
+        for w in words:
+            want = w.split()
+            if difflib.SequenceMatcher(None, text, w).ratio() >= 0.75:
+                return w, line
+            # the word plus at most one stray bit, e.g. "CONTINUE >"; a sentence is too long
+            if len(want) < len(got) <= len(want) + 1:
+                for i in range(len(got) - len(want) + 1):
+                    if difflib.SequenceMatcher(None, " ".join(got[i:i + len(want)]), w).ratio() >= 0.8:
+                        return w, line
+    return None, None
 
 
-def load_det():
-    if DET_FILE.exists():
-        try:
-            data = json.loads(DET_FILE.read_text(encoding="utf-8"))
-            for k in ("box", "thr", "cd", "line_set"):
-                if k in data:
-                    det[k] = data[k]
-            if data.get("ref"):
-                det["ref"] = np.array(data["ref"], dtype=np.float32).reshape(RH, RW)
-        except (ValueError, OSError, TypeError):
-            print("Couldn't read detector.json, set the box and marker again")
-    if det["ref"] is not None and MARKER_FILE.exists():
-        marker.update(jpg=MARKER_FILE.read_bytes(), v=1)
-
-
-def set_marker():
-    """Save what's in the box right now as the marker screen."""
-    with cam_cond:
-        jpg, fresh = cam["jpg"], cam["t"] and time.time() - cam["t"] < 3
-    if not jpg or not fresh:
-        return "There's no live camera picture. Start the camera on the phone first."
-    with det_lock:
-        box, gray = det["box"], run["gray"]
-        if not box:
-            return "Draw a box around the 3DS screen on the camera first."
-        ref = make_ref(sample(gray, box, 1.0))
-        if ref is None:
-            return "That screen is too plain to recognise. Use one with text or pictures, like the Continue menu."
-        det["ref"] = ref
-        det["line_set"] = False
-        reset_run()
-        run["gray"] = gray
-        save_det()
-    # a colour picture of the box for the tracker's "Looking for" panel
-    img = Image.open(io.BytesIO(jpg)).convert("RGB")
+def box_px(img, box):
     W, H = img.size
-    crop = img.crop((round(box["x"] * W), round(box["y"] * H), round((box["x"] + box["w"]) * W), round((box["y"] + box["h"]) * H)))
+    return (round(box["x"] * W), round(box["y"] * H), round((box["x"] + box["w"]) * W), round((box["y"] + box["h"]) * H))
+
+
+def read_words(gray, loop):
+    """Every line of text Windows can read in the picture."""
+    k = max(1.0, min(3.0, 1400 / max(gray.size)))  # small text reads better a bit bigger
+    if k > 1.05:
+        gray = gray.resize((round(gray.width * k), round(gray.height * k)), Image.Resampling.BICUBIC)
+    writer = DataWriter()
+    writer.write_bytes(gray.tobytes())
+    bmp = SoftwareBitmap.create_copy_from_buffer(writer.detach_buffer(), BitmapPixelFormat.GRAY8, gray.width, gray.height)
+
+    async def go():
+        return await OCR.recognize_async(bmp)
+
+    return [line.text for line in loop.run_until_complete(go()).lines]
+
+
+def reader():
+    """Background thread: read the newest camera picture whenever there is one."""
+    loop = asyncio.new_event_loop()
+    seq = 0
+    while True:
+        with ocr_cond:
+            ocr_cond.wait_for(lambda: ocr_job["seq"] != seq)
+            seq, gray, jpg, t = ocr_job["seq"], ocr_job["gray"], ocr_job["jpg"], ocr_job["t"]
+        with det_lock:
+            box, words, ref, thr = det["box"], list(det["words"]), det["ref"], det["thr"]
+        if not box:
+            continue
+        crop = gray.crop(box_px(gray, box))
+        if min(crop.size) < 16:
+            continue
+        try:
+            lines = read_words(crop, loop)
+        except Exception as e:  # never let a bad picture kill the reader
+            print("Reading failed:", e)
+            continue
+        lines = [l.strip() for l in lines if l.strip()]
+        word, hit_line = find_menu_word(lines, words)
+        learn = False
+        if word:
+            # learn the menu picture if there isn't one, or if the 3DS/phone moved and it no longer matches
+            learn = ref is None or picture_score(gray, box, ref) < thr
+        with det_lock:
+            if det["box"] != box:
+                continue
+            run.update(read_lines=lines[:10], read_word=word, read_line=hit_line, read_t=t)
+            if lines:
+                run["read_ok_t"] = t
+            if word:
+                run["read_hit_t"] = t
+        if learn:
+            learn_menu(gray, jpg, box, "read")
+
+
+def learn_menu(gray, jpg, box, source):
+    """Save what's in the box as the menu picture. Returns an error message or None."""
+    ref = make_ref(sample(gray, box, 1.0))
+    if ref is None:
+        return "That screen is too plain to recognise. Go to the title menu (CONTINUE / NEW GAME) first."
+    with det_lock:
+        if det["box"] != box:
+            return "The box changed, try again."
+        first = det["ref"] is None or source == "you"
+        det.update(ref=ref, menu_from=source)
+        if first:  # don't count the menu that's on screen right now
+            reset_run()
+            det["line_set"] = False
+        save_det()
+    if first:
+        print(f"[{time.strftime('%H:%M:%S')}] learned the menu ({'read the words' if source == 'read' else 'you pressed This is the menu'})")
+    # a colour picture of the box for the tracker
+    img = Image.open(io.BytesIO(jpg)).convert("RGB")
+    crop = img.crop(box_px(img, box))
     crop.thumbnail((320, 320))
     buf = io.BytesIO()
     crop.save(buf, "JPEG", quality=85)
@@ -231,29 +259,134 @@ def set_marker():
     return None
 
 
-def set_line():
-    """Put the match line a bit under what the marker screen scores right now."""
+# ---------------------------------------------------------------- every frame
+
+def process_frame(gray, now):
+    """Look at one picture from the phone. Returns True if it's a new reset."""
+    with det_lock:
+        r = run
+        r["gray"] = gray
+        box, ref = det["box"], det["ref"]
+        if not box:
+            r.update(score=-1.0, status="nobox")
+            return False
+
+        read_hit = now - r["read_hit_t"] < 0.7  # the reader saw the menu words a moment ago
+        s = picture_score(gray, box, ref) if ref is not None else -1.0
+        r["score"] = s
+        if ref is not None:
+            r["recent"].append(s)
+        is_menu = read_hit or s >= det["thr"]
+
+        if is_menu:
+            r["menu_frames"] += 1
+            r["gone_since"] = 0
+            r["pending"].clear()  # those were the menu fading in
+            r["last_menu"] = now
+            r["visit_peak"] = max(r["visit_peak"], s)
+        else:
+            if r["visit_peak"] > -1:
+                r["last_visit"], r["visit_peak"] = r["visit_peak"], -1.0
+            r["menu_frames"] = 0
+            if not r["gone_since"]:
+                r["gone_since"] = now
+            if ref is not None and now - r["last_menu"] > 1.5:  # skip the menu fading out
+                r["pending"].append((now, s))
+        # a score only counts as "somewhere else" if the menu didn't show up within 2 s
+        while r["pending"] and now - r["pending"][0][0] > 2.0:
+            r["away_peak"] = max(r["away_peak"], r["pending"].popleft()[1])
+
+        if ref is None and not read_hit:
+            r["status"] = "nomenu"
+            return False
+
+        # once the menu has been gone for a bit, get ready for the next reset
+        if not r["armed"] and not is_menu and now - r["gone_since"] > 1.5:
+            r["armed"] = True
+        new_reset = False
+        sure = read_hit or r["menu_frames"] >= 3
+        if r["armed"] and not det["paused"] and sure and now - r["last_count"] > det["cd"]:
+            r["armed"] = False
+            r["last_count"] = now
+            new_reset = True
+        if det["paused"]:
+            r["status"] = "paused"
+        elif is_menu:
+            r["status"] = "spotted" if r["armed"] else "counted"
+        else:
+            r["status"] = "waiting"
+        return new_reset
+
+
+def det_public():
+    now = time.time()
+    with det_lock:
+        r = run
+        return {
+            "box": det["box"], "thr": det["thr"], "cd": det["cd"], "paused": det["paused"],
+            "line_set": det["line_set"], "words": det["words"], "has_menu": det["ref"] is not None,
+            "menu_from": det["menu_from"], "score": r["score"], "status": r["status"],
+            "away_peak": r["away_peak"], "menu_score": max(r["visit_peak"], r["last_visit"]),
+            "read": {"on": OCR is not None, "lines": r["read_lines"], "word": r["read_word"], "hit_line": r["read_line"],
+                     "age": now - r["read_t"] if r["read_t"] else None,
+                     "ok_age": now - r["read_ok_t"] if r["read_ok_t"] else None},
+        }
+
+
+def save_det():
+    data = {k: det[k] for k in ("box", "thr", "cd", "line_set", "words", "menu_from")}
+    data["ref"] = det["ref"].round(6).tolist() if det["ref"] is not None else None
+    DET_FILE.write_text(json.dumps(data), encoding="utf-8")
+
+
+def load_det():
+    if not DET_FILE.exists():
+        return
+    try:
+        data = json.loads(DET_FILE.read_text(encoding="utf-8"))
+        for k in ("box", "cd", "words"):
+            if data.get(k):
+                det[k] = data[k]
+        # a picture saved by an older version could be any screen, so only keep ones known to be the menu
+        if data.get("menu_from") and data.get("ref"):
+            det["ref"] = np.array(data["ref"], dtype=np.float32).reshape(RH, RW)
+            det.update(menu_from=data["menu_from"], thr=data.get("thr", DEFAULT_THR), line_set=data.get("line_set", False))
+    except (ValueError, OSError, TypeError):
+        print("Couldn't read detector.json, draw the box again")
+    if det["ref"] is not None and MARKER_FILE.exists():
+        marker.update(jpg=MARKER_FILE.read_bytes(), v=1)
+    else:
+        MARKER_FILE.unlink(missing_ok=True)
+
+
+def latest_frame():
     with cam_cond:
-        fresh = cam["t"] and time.time() - cam["t"] < 3
+        fresh = cam["jpg"] and time.time() - cam["t"] < 3
+        return (cam["jpg"], run["gray"]) if fresh else (None, None)
+
+
+def set_line():
+    """Put the match line under what the menu scores right now."""
+    jpg, _ = latest_frame()
     with det_lock:
         if det["ref"] is None:
-            return None, "Set the marker first."
+            return None, "It hasn't learned the menu yet."
         recent = sorted(run["recent"])
-        if not fresh or len(recent) < 3:
+        if not jpg or len(recent) < 3:
             return None, "There's no live camera picture right now."
         now_score, away = recent[len(recent) // 2], run["away_peak"]
         if now_score < 0.6 or (away > -1 and now_score < away + 0.05):
             other = f" (other screens get up to {round(away * 100)}%)" if away > -1 else ""
-            return None, (f"The box only matches the marker {max(0, round(now_score * 100))}% right now{other}. "
-                          "Go to the Continue menu first, then press Set line. "
-                          "If you're already on it, press Set marker again.")
+            return None, (f"The menu picture only matches {max(0, round(now_score * 100))}% right now{other}. "
+                          "Go to the title menu first, then press Set line.")
         # leave room for the 3DS moving a bit between resets, but stay above every other screen
         line, warn = now_score - 0.12, None
-        if away > -1 and line < away + 0.06:
-            line = (away + now_score) / 2
+        if away > -1:
+            line = max(away + 0.08, min(line, (away + now_score) / 2))  # halfway between, if there's room
             if now_score - away < 0.12:
-                warn = (f"Careful: other screens have matched up to {round(away * 100)}%, close to the Continue menu. "
-                        "Draw the box tighter around just the 3DS screen, then set the marker again.")
+                line = (away + now_score) / 2
+                warn = (f"Careful: other screens have matched up to {round(away * 100)}%, close to the menu. "
+                        "Draw the box tighter around just the bottom screen.")
         det["thr"] = round(min(0.9, max(0.45, line)), 3)
         det["line_set"] = True
         save_det()
@@ -277,20 +410,10 @@ def save_state():
     COUNT_FILE.write_text(str(state["count"]), encoding="utf-8")
 
 
-def note_resets(n):
-    now = time.time()
-    if n > 0:
-        if not session["first"]:
-            session["first"] = now
-        session["last"] = now
-    session["resets"] = max(0, session["resets"] + n)
-
-
 def public_state():
     now = time.time()
     with lock:
         s = dict(state)
-        s["session"] = dict(session)
         s["phone"] = {"age": (now - phone["seen"]) if phone["seen"] else None, "url": phone["url"]}
     with cam_cond:
         s["cam"] = {"age": (now - cam["t"]) if cam["t"] else None, "w": cam["w"], "h": cam["h"]}
@@ -343,7 +466,6 @@ def add_reset():
     with lock:
         state["count"] += 1
         state["last_hit"] = time.time()
-        note_resets(1)
         save_state()
         print(f"[{time.strftime('%H:%M:%S')}] soft reset spotted -> {state['count']}")
 
@@ -378,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/marker.jpg":
             with cam_cond:
                 jpg = marker["jpg"]
-            return self.send(200, jpg, "image/jpeg") if jpg else self.send(404, "no marker yet", "text/plain")
+            return self.send(200, jpg, "image/jpeg") if jpg else self.send(404, "no menu picture yet", "text/plain")
         if path in FILES:
             name, ctype = FILES[path]
             return self.send(200, (HERE / name).read_bytes(), ctype)
@@ -416,20 +538,25 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/frame":  # a picture from the phone camera
             try:
-                jpg = self.read_body(4_000_000)
+                jpg = self.read_body(6_000_000)
             except ValueError:
                 return self.send(413, "frame too big", "text/plain")
             if not jpg.startswith(b"\xff\xd8"):
                 return self.send(400, "not a jpeg", "text/plain")
-            phone["seen"] = time.time()
+            now = time.time()
+            phone["seen"] = now
             try:
-                new_reset = process_frame(jpg)
-                w, h = run["gray"].size
+                gray = Image.open(io.BytesIO(jpg)).convert("L")
+                new_reset = process_frame(gray, now)
             except Exception as e:  # a broken picture shouldn't stop the counter
                 return self.send(400, f"bad frame: {e}", "text/plain")
             with cam_cond:
-                cam.update(jpg=jpg, seq=cam["seq"] + 1, t=time.time(), w=w, h=h)
+                cam.update(jpg=jpg, seq=cam["seq"] + 1, t=now, w=gray.width, h=gray.height)
                 cam_cond.notify_all()
+            if OCR is not None:
+                with ocr_cond:
+                    ocr_job.update(seq=ocr_job["seq"] + 1, gray=gray, jpg=jpg, t=now)
+                    ocr_cond.notify()
             if new_reset:
                 add_reset()
             self.send_response(204)
@@ -444,6 +571,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, "bad json", "text/plain")
 
         if path == "/det":  # detection settings from the tracker
+            if "words" in body:
+                raw = body["words"]
+                items = raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else None
+                if items is None:
+                    return self.send(400, "bad words", "text/plain")
+                words = [w for w in dict.fromkeys(clean_text(str(w))[:24] for w in items) if w][:8]
+                if not words:
+                    return self.send_json({"error": "Type at least one word, like CONTINUE.", **public_state()}, 400)
             with det_lock:
                 if "box" in body:
                     b = body["box"]
@@ -453,13 +588,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(400, "bad box", "text/plain")
                     if box["w"] < 0.03 or box["h"] < 0.03:
                         return self.send(400, "box too small", "text/plain")
-                    det.update(box=box, ref=None, line_set=False)
-                    gray = run["gray"]
+                    # a new box means a new menu picture
+                    det.update(box=box, ref=None, menu_from=None, line_set=False, thr=DEFAULT_THR)
                     reset_run()
-                    run["gray"] = gray
                     MARKER_FILE.unlink(missing_ok=True)
                     with cam_cond:
                         marker.update(jpg=None, v=marker["v"] + 1)
+                if "words" in body:
+                    det["words"] = words
                 if "thr" in body:
                     try:
                         det["thr"] = min(0.99, max(0.3, float(body["thr"])))
@@ -477,8 +613,16 @@ class Handler(BaseHTTPRequestHandler):
                 save_det()
             return self.send_json(public_state())
 
-        if path == "/det/marker":
-            err = set_marker()
+        if path == "/det/menu":  # "This is the menu"
+            jpg, gray = latest_frame()
+            with det_lock:
+                box = det["box"]
+            if not box:
+                err = "Draw a box around the bottom screen on the camera first."
+            elif not jpg:
+                err = "There's no live camera picture. Start the camera on the phone first."
+            else:
+                err = learn_menu(gray, jpg, box, "you")
             return self.send_json({"error": err, **public_state()}, 400 if err else 200)
 
         if path == "/det/line":
@@ -492,9 +636,7 @@ class Handler(BaseHTTPRequestHandler):
                     n = int(body.get("n", 1))
                 except (TypeError, ValueError):
                     return self.send(400, "n must be a number", "text/plain")
-                before = state["count"]
-                state["count"] = max(0, before + n)
-                note_resets(state["count"] - before)
+                state["count"] = max(0, state["count"] + n)
             elif path == "/set":
                 if "count" in body:
                     try:
@@ -583,6 +725,9 @@ def main():
         threading.Thread(target=https.serve_forever, daemon=True).start()
         phone["url"] = f"https://{ip}:{args.port}"
 
+    if OCR is not None:
+        threading.Thread(target=reader, daemon=True).start()
+
     tracker_url = f"http://localhost:{args.local_port}/tracker"
     print()
     print("  Shiny counter is running.  Count:", state["count"])
@@ -594,6 +739,9 @@ def main():
     print(f"  TRACKER (this PC):    {tracker_url}")
     print(f"  OBS overlay:          {tracker_url}?overlay")
     print()
+    if OCR is None:
+        print("  ! Can't read words on screen: run  python -m pip install -r requirements.txt  (Windows 10/11 only)")
+        print()
     print("  Leave this window open while you hunt. Ctrl+C to stop.")
     print()
 

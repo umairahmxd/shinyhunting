@@ -17,7 +17,7 @@
 <body>
 <video id="video" playsinline muted autoplay></video>
 <button id="start" type="button">Start camera</button>
-<div id="msg">Point the phone at your 3DS. Everything else is on the PC.</div>
+<div id="msg">Hold the phone close to the 3DS bottom screen. Everything else is on the PC.</div>
 
 <script>
 // This page is only a camera: it sends what it sees to the PC, and the PC
@@ -38,9 +38,12 @@ document.getElementById("start").onclick = async () => {
   }
   try {
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
     await video.play();
+    // keep refocusing (the PC reads the words on screen, so the picture has to be sharp)
+    const track = video.srcObject.getVideoTracks()[0];
+    try { await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch (e) {}
   } catch (e) {
     msg.textContent = `Couldn't open the camera (${e.name}). Allow camera access for this page and try again.`;
     return;
@@ -51,11 +54,11 @@ document.getElementById("start").onclick = async () => {
   setInterval(send, 120);
 };
 
-// send a picture about 8 times a second (short side 480 px)
+// send pictures as fast as the Wi-Fi allows, up to 8 a second (short side up to 1080 px, sharp enough to read)
 function send() {
   if (busy || !video.videoWidth) return;
   busy = true;
-  const k = 480 / Math.min(video.videoWidth, video.videoHeight);
+  const k = Math.min(1, 1080 / Math.min(video.videoWidth, video.videoHeight));
   const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   ctx.drawImage(video, 0, 0, w, h);
@@ -65,7 +68,7 @@ function send() {
       .then(r => { if (!r.ok) throw new Error(r.status); fails = 0; msg.textContent = ""; })
       .catch(() => { if (++fails >= 5) msg.textContent = "Can't reach the PC. Is start.bat running, and is the phone on the same Wi-Fi?"; })
       .finally(() => { busy = false; });
-  }, "image/jpeg", 0.72);
+  }, "image/jpeg", 0.8);
 }
 </script>
 </body>
