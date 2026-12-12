@@ -1,0 +1,12 @@
+# the phone page's certificate: made automatically on first run (key.pem is private)
+cert.pem
+key.pem
+
+# your own hunt: count, Pokémon, box/marker/line and the marker picture
+hunt.json
+hunt.tmp
+count.txt
+detector.json
+marker.jpg
+
+__pycache__/

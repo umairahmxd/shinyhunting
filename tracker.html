@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiny Hunt</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+  body { min-height: 100vh; display: flex; flex-direction: column; }
+
+  .bar { display: flex; justify-content: space-between; align-items: center; padding: 16px 28px; border-bottom: 1px solid var(--line); }
+  .brand { font: 700 12px var(--mono); letter-spacing: .26em; }
+  .brand span { margin-right: 10px; }
+  .conn::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); margin-right: 9px; vertical-align: 0; }
+  .conn.ok { color: var(--text); }
+  .conn.ok::before { background: var(--white); border-color: var(--white); }
+
+  .grid { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 44px 28px 24px;
+          display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 52px; align-items: start; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; gap: 36px; } }
+
+  /* left: the hunt */
+  .who { display: flex; gap: 26px; align-items: center; }
+  /* the shiny sprite: only shows once a Pokémon is picked and its sprite has loaded */
+  .sprite-box { display: none; position: relative; flex: none; width: 152px; height: 152px; place-items: center; overflow: hidden; padding: 0; cursor: pointer;
+                border: 1px solid var(--line); border-radius: 18px; background: radial-gradient(circle at 50% 60%, #1e1e1e 0, #0f0f0f 64%); transition: border-color .15s; }
+  .sprite-box.on { display: grid; }
+  .sprite-box:hover { border-color: var(--line-2); }
+  .sprite { image-rendering: pixelated; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .55)); }
+  .shiny-tag { position: absolute; left: 11px; bottom: 9px; font: 600 9px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .who .target { min-width: 0; }
+  .hunt .target-name { font-size: clamp(34px, 4vw, 54px); margin: 10px 0 14px; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { .sprite-box { width: 112px; height: 112px; } .who { gap: 18px; } }
+  .count { font: 800 clamp(112px, 13.5vw, 190px)/.84 var(--sans); letter-spacing: -.055em; margin: 40px 0 16px -5px; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 34px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .stat { padding: 16px 12px 18px 0; min-width: 0; }
+  .stat + .stat { padding-left: 16px; border-left: 1px solid var(--line); }
+  .stat .v { font: 650 20px/1.1 var(--sans); margin-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter.mini { height: 3px; margin-top: 10px; }
+  .sel { position: relative; display: block; margin-top: 10px; }
+  .sel select { appearance: none; -webkit-appearance: none; width: 100%; background: transparent; color: var(--text); border: 0;
+                font: 650 20px/1.1 var(--sans); padding: 0 14px 0 0; cursor: pointer; }
+  .sel select:focus-visible { outline: 1px solid var(--muted); outline-offset: 4px; border-radius: 4px; }
+  .sel::after { content: "▾"; position: absolute; right: 0; top: 4px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .sel option { background: #141414; color: #eee; font-size: 14px; }
+  .controls { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin-top: 28px; }
+  .controls .btn { padding: 18px 10px; font-size: 16px; }
+  .controls #plus { font-size: 18px; }
+  .controls-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .controls-2 .btn { padding: 13px 10px; color: var(--muted); }
+  .controls-2 .btn:hover { color: var(--text); }
+
+  /* right: the camera and its controls */
+  .cam { background: var(--raised); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+  .cam-head { display: flex; justify-content: space-between; padding: 2px 4px 12px; }
+  #camLive.on { color: var(--white); }
+  .cam-view { position: relative; width: 100%; aspect-ratio: 4 / 3; margin: 0 auto; background: #050505; border-radius: 10px; overflow: hidden; isolation: isolate; }
+  .feed { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; transition: opacity .25s; }
+  .cam-view.live .feed { opacity: 1; }
+  .cam-view::after { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(255,255,255,.03) 0 1px, transparent 1px 3px),
+                radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.5)); }
+  .corner { position: absolute; z-index: 5; width: 22px; height: 22px; border: 0 solid rgba(255,255,255,.75); pointer-events: none; }
+  .corner.tl { top: 10px; left: 10px; border-width: 2px 0 0 2px; }
+  .corner.tr { top: 10px; right: 10px; border-width: 2px 2px 0 0; }
+  .corner.bl { bottom: 10px; left: 10px; border-width: 0 0 2px 2px; }
+  .corner.br { bottom: 10px; right: 10px; border-width: 0 2px 2px 0; }
+  .hud { position: absolute; z-index: 5; pointer-events: none; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+  .hud.tl { top: 17px; left: 42px; } .hud.tr { top: 17px; right: 42px; }
+  .hud.bl { bottom: 17px; left: 42px; } .hud.br { bottom: 17px; right: 42px; }
+  .rec { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #fff; margin-right: 8px; animation: blink 1.2s steps(1) infinite; }
+  .cam-view:not(.live) .rec { animation: none; background: transparent; border: 1px solid #888; }
+
+  .cam-box { position: absolute; z-index: 2; display: none; border: 1px dashed rgba(255,255,255,.8); box-shadow: 0 0 0 100vmax rgba(0,0,0,.35); pointer-events: none; }
+  .cam-view.live .cam-box.show { display: block; }
+  .cam-box.hit { border: 2px solid #fff; }
+  .cam-box.drawing { border: 2px solid #fff; display: block; }
+  .cam-tag { position: absolute; left: -1px; bottom: calc(100% + 6px); white-space: nowrap; padding: 4px 7px;
+             font: 700 10px var(--mono); letter-spacing: .14em; color: #fff; background: rgba(0,0,0,.75); border: 1px solid rgba(255,255,255,.45); }
+  .cam-box.inside .cam-tag { bottom: auto; top: 6px; left: 6px; }
+  .cam-box.hit .cam-tag { background: #fff; color: #000; border-color: #fff; }
+  .cam-box.drawing .cam-tag { display: none; }
+  .cam-draw { position: absolute; inset: 0; z-index: 4; cursor: crosshair; touch-action: none; }
+  .cam-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none; display: none;
+              font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: #fff; background: rgba(0,0,0,.7);
+              border: 1px solid rgba(255,255,255,.5); padding: 9px 12px; white-space: nowrap; }
+  .cam-view.live.nobox .cam-hint { display: block; }
+
+  .cam-off { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center;
+    background: #070707 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.2'/%3E%3C/svg%3E");
+    animation: static .35s steps(1) infinite; }
+  @keyframes static { 0% { background-position: 0 0; } 25% { background-position: -60px 40px; } 50% { background-position: 50px -30px; } 75% { background-position: -20px -70px; } }
+  .cam-view.live .cam-off { display: none; }
+  .cam-off .big { font: 700 15px var(--mono); letter-spacing: .42em; color: #d4d4d4; }
+  .cam-off .small { color: var(--muted); font-size: 14px; max-width: 380px; }
+  .cam-off .small b { color: var(--text); font-weight: 600; }
+  .cam-off code { font: 13px var(--mono); color: #fff; background: rgba(30,30,30,.9); border: 1px solid var(--line-2); padding: 4px 8px; border-radius: 6px; user-select: all; }
+
+  .cam-flash { position: absolute; inset: 0; z-index: 7; pointer-events: none; opacity: 0; display: grid; place-items: center;
+               box-shadow: inset 0 0 0 3px #fff; font: 800 72px/1 var(--sans); letter-spacing: -.04em; color: #fff; text-shadow: 0 2px 24px rgba(0,0,0,.7); }
+  .cam-flash.go { animation: camflash 1s ease-out; }
+  @keyframes camflash { 0% { opacity: 1; background: rgba(255,255,255,.2); } 60% { opacity: 1; background: transparent; } 100% { opacity: 0; } }
+
+  .cam-meter { display: grid; grid-template-columns: auto 1fr 48px; gap: 14px; align-items: center; padding: 18px 4px 4px; }
+  #camPct { text-align: right; font: 600 13px var(--mono); }
+  .det-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 14px; }
+  .det-btns .btn { padding: 13px 8px; }
+  .det-sets { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; padding: 0 4px; }
+  .set .lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+  .set .lbl b { color: var(--text); font: 600 13px var(--mono); }
+  .note { margin: 12px 4px 0; font-size: 14px; color: var(--text); min-height: 0; }
+  .note:empty { display: none; }
+
+  .looking { display: flex; gap: 14px; align-items: center; margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .thumb { flex: none; width: 108px; aspect-ratio: 4 / 3; border-radius: 6px; background: #000 center / cover no-repeat; border: 1px dashed var(--line-2);
+           display: grid; place-items: center; color: var(--dim); font: 600 10px var(--mono); letter-spacing: .12em; }
+  .thumb.has { border: 1px solid var(--line-2); }
+  .looking .txt { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .looking .txt b { color: var(--text); font-weight: 600; }
+
+  .foot { text-align: center; padding: 18px; color: var(--dim); }
+
+  /* ?overlay: just the Pokémon name and the number, on a transparent background (OBS browser source) */
+  html.overlay, html.overlay body { background: transparent; }
+  body.overlay .bar, body.overlay .cam, body.overlay .stats, body.overlay .controls, body.overlay .controls-2,
+  body.overlay .foot, body.overlay .change, body.overlay .sprite-box { display: none; }
+  body.overlay .grid { display: block; padding: 24px; }
+  body.overlay .count { margin-top: 18px; }
+  body.overlay .target-name, body.overlay .count, body.overlay .eyebrow { color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.85), 0 0 2px #000; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="brand"><span>✦</span>SHINY HUNT</div>
+  <div class="conn eyebrow" id="conn">Phone · not connected</div>
+</header>
+
+<main class="grid">
+  <section class="hunt">
+    <div class="who">
+      <button class="sprite-box" id="spriteBtn" type="button" aria-label="Change Pokémon">
+        <img class="sprite" id="sprite" alt="">
+        <span class="shiny-tag">✦ Shiny</span>
+      </button>
+      <button class="target empty" id="target" type="button">
+        <span class="eyebrow">Hunting <span id="dex"></span></span>
+        <span class="target-name" id="pkName">Pick a Pokémon</span>
+        <span class="change">Change Pokémon</span>
+      </button>
+    </div>
+
+    <div class="count num" id="count">0</div>
+    <div class="eyebrow">Soft resets</div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="eyebrow">Odds</div>
+        <label class="sel"><select id="odds" aria-label="Shiny odds">
+          <option value="8192">1 / 8192</option>
+          <option value="2730.6667">1 / 2731</option>
+          <option value="4096">1 / 4096</option>
+          <option value="1365.3333">1 / 1365</option>
+          <option value="custom">Custom…</option>
+        </select></label>
+      </div>
+      <div class="stat">
+        <div class="eyebrow">Chance</div>
+        <div class="v num" id="chance">0%</div>
+        <div class="meter mini"><div class="fill on" id="chanceBar"></div></div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn" id="minus" type="button">&minus;1</button>
+      <button class="btn primary" id="plus" type="button">+1</button>
+    </div>
+    <div class="controls-2">
+      <button class="btn ghost" id="setBtn" type="button">Set count</button>
+      <button class="btn ghost" id="newBtn" type="button">New hunt</button>
+    </div>
+  </section>
+
+  <section class="cam">
+    <div class="cam-head"><span class="eyebrow">Cam 01 · Phone</span><span class="eyebrow" id="camLive">○ No signal</span></div>
+    <div class="cam-view" id="camView">
+      <img class="feed" id="camImg" alt="Live view from the phone camera">
+      <div class="cam-box" id="camBox"><span class="cam-tag" id="camTag"></span></div>
+      <div class="cam-draw" id="camDraw" title="Drag to draw the box around the 3DS screen"></div>
+      <div class="cam-hint">Drag a box around the 3DS screen</div>
+      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+      <div class="hud tl"><span class="rec"></span>Rec</div>
+      <div class="hud tr num" id="clock"></div>
+      <div class="hud bl" id="hudTarget"></div>
+      <div class="hud br num" id="hudCount"></div>
+      <div class="cam-off" id="camOff"></div>
+      <div class="cam-flash" id="camFlash">+1</div>
+    </div>
+
+    <div class="cam-meter">
+      <span class="eyebrow">Match</span>
+      <div class="meter"><div class="fill" id="camFill"></div><div class="tick" id="camTick" style="left:80%"></div></div>
+      <span class="num" id="camPct">—</span>
+    </div>
+
+    <div class="det-btns">
+      <button class="btn" id="markBtn" type="button">Set marker</button>
+      <button class="btn" id="lineBtn" type="button">Set line</button>
+      <button class="btn" id="pauseBtn" type="button">Pause</button>
+    </div>
+    <div class="det-sets">
+      <label class="set"><span class="lbl"><span>Match needed (the line)</span><b id="thrVal">80%</b></span>
+        <input type="range" id="thrRange" min="30" max="99" step="1"></label>
+      <label class="set"><span class="lbl"><span>Min. time between resets</span><b id="cdVal">6 s</b></span>
+        <input type="range" id="cdRange" min="1" max="30" step="1"></label>
+    </div>
+    <div class="note" id="note"></div>
+
+    <div class="looking">
+      <div class="thumb" id="thumb">NONE</div>
+      <div><div class="eyebrow" id="stepLbl">Looking for</div><div class="txt" id="lookTxt"></div></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot eyebrow">Space or + adds one · − takes one away · OBS overlay: /tracker?overlay</footer>
+
+<script src="/pokemon.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+if (new URLSearchParams(location.search).has("overlay")) {
+  document.documentElement.classList.add("overlay");
+  document.body.classList.add("overlay");
+}
+
+const STATUS = { nobox: "No box", nomarker: "No marker", waiting: "Scanning", spotted: "Match", counted: "Counted", paused: "Paused" };
+let st = null, shown = null, camLive = false, markerV = -1, offKey = "", drawing = null, noteTimer = 0;
+
+function bump(el, cls = "bump") { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function note(html, ms = 9000) { $("note").innerHTML = html; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $("note").innerHTML = ""; }, ms); }
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const isJson = (r.headers.get("Content-Type") || "").includes("json");
+    const data = isJson ? await r.json() : null;
+    if (data && data.count !== undefined) render(data);
+    if (!r.ok) { note((data && data.error) || (isJson ? "Something went wrong." : await r.text())); return null; }
+    return data;
+  } catch (e) { offline(); return null; }
+}
+
+function render(s) {
+  st = s;
+  $("pkName").textContent = s.name || "Pick a Pokémon";
+  $("dex").textContent = s.dex ? dexNo(s.dex) : "";
+  $("target").classList.toggle("empty", !s.name);
+  showShinySprite($("sprite"), s.dex, 136);
+
+  if (shown !== null && s.count > shown) { bump($("count")); bump($("camFlash"), "go"); }
+  shown = s.count;
+  $("count").textContent = s.count.toLocaleString();
+  document.title = `${s.count.toLocaleString()} · ${s.name || "Shiny hunt"}`;
+  $("hudTarget").textContent = s.name ? `Target · ${s.name}` : "";
+  $("hudCount").textContent = `SR ${s.count.toLocaleString()}`;
+
+  const p = 1 - Math.pow(1 - 1 / s.odds, s.count);
+  $("chance").textContent = (p * 100).toFixed(p < 0.1 ? 1 : 0) + "%";
+  $("chanceBar").style.width = p * 100 + "%";
+  const sel = $("odds");
+  if (document.activeElement !== sel) {
+    const opt = [...sel.options].find(o => o.value !== "custom" && Math.abs(+o.value - s.odds) < 0.01);
+    if (opt) { sel.value = opt.value; sel.options[4].textContent = "Custom…"; }
+    else { sel.options[4].textContent = `1 / ${Math.round(s.odds)}`; sel.value = "custom"; }
+  }
+
+
+  renderCam(s);
+}
+
+function setOff(key, build) {
+  if (key === offKey) return;
+  offKey = key;
+  const el = $("camOff");
+  el.innerHTML = "";
+  build(el);
+}
+function line(el, cls, html) { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; el.appendChild(d); return d; }
+const pct = v => Math.max(0, Math.round(v * 100)) + "%";
+
+function renderCam(s) {
+  const c = s.cam || {}, ph = s.phone || {}, d = s.det || {};
+  const phoneOn = ph.age != null && ph.age < 6;
+  const live = c.age != null && c.age < 3;
+  const view = $("camView");
+
+  $("conn").textContent = phoneOn ? "Phone · connected" : "Phone · not connected";
+  $("conn").classList.toggle("ok", phoneOn);
+
+  if (live && !camLive) $("camImg").src = "/cam.mjpg?t=" + Date.now();
+  if (!live && camLive) $("camImg").removeAttribute("src");
+  camLive = live;
+  view.classList.toggle("live", live);
+  view.classList.toggle("nobox", !d.box);
+  $("camLive").textContent = live ? "● Live" : "○ No signal";
+  $("camLive").classList.toggle("on", live);
+  if (c.w && c.h) {
+    view.style.aspectRatio = `${c.w} / ${c.h}`;
+    view.style.width = `min(100%, calc(62vh * ${c.w / c.h}))`;
+  }
+
+  if (!live) {
+    if (!phoneOn) setOff("nophone:" + ph.url, el => {
+      line(el, "big", "NO SIGNAL");
+      line(el, "small", "<b>Your phone isn't connected.</b> On the phone (same Wi-Fi as this PC), open:");
+      const code = document.createElement("code"); code.textContent = ph.url || "the PHONE link in the start.bat window"; el.appendChild(code);
+      line(el, "small", "If it won't load, Windows Firewall is blocking it. See the README.");
+    });
+    else setOff("nocam", el => {
+      line(el, "big", "NO SIGNAL");
+      line(el, "small", "<b>Phone connected.</b> Tap <b>Start camera</b> on it to see the 3DS here.");
+    });
+  } else offKey = "";
+
+  // the box and the match
+  const hasMarker = !!d.has_marker;
+  const score = typeof d.score === "number" ? d.score : -1;
+  const thr = d.thr || 0.8;
+  const hit = hasMarker && score >= thr;
+  const box = $("camBox");
+  if (!drawing) {
+    if (d.box) {
+      Object.assign(box.style, { left: d.box.x * 100 + "%", top: d.box.y * 100 + "%", width: d.box.w * 100 + "%", height: d.box.h * 100 + "%" });
+      box.classList.add("show");
+      box.classList.toggle("inside", d.box.y < 0.1);
+    } else box.classList.remove("show");
+  }
+  box.classList.toggle("hit", hit);
+  $("camTag").textContent = (STATUS[d.status] || "Scanning").toUpperCase() + (hasMarker && live ? " " + pct(score) : "");
+  $("camFill").style.width = (hasMarker ? Math.max(0, score) * 100 : 0) + "%";
+  $("camFill").classList.toggle("on", hit);
+  $("camTick").style.left = thr * 100 + "%";
+  $("camPct").textContent = hasMarker && live ? pct(score) : "—";
+
+  // controls
+  if (document.activeElement !== $("thrRange")) $("thrRange").value = Math.round(thr * 100);
+  $("thrVal").textContent = Math.round(thr * 100) + "%";
+  if (document.activeElement !== $("cdRange")) $("cdRange").value = d.cd || 6;
+  $("cdVal").textContent = (d.cd || 6) + " s";
+  $("pauseBtn").textContent = d.paused ? "Resume" : "Pause";
+  $("pauseBtn").classList.toggle("on", !!d.paused);
+  $("markBtn").textContent = hasMarker ? "Set marker again" : "Set marker";
+  $("markBtn").classList.toggle("primary", !!d.box && !hasMarker);
+  $("lineBtn").classList.toggle("primary", hasMarker && !d.line_set);
+
+  // marker picture
+  if (s.marker_v !== markerV) {
+    markerV = s.marker_v;
+    const t = $("thumb");
+    if (hasMarker && markerV > 0) { t.style.backgroundImage = `url(/marker.jpg?v=${markerV})`; t.classList.add("has"); t.textContent = ""; }
+    else { t.style.backgroundImage = ""; t.classList.remove("has"); t.textContent = "NONE"; }
+  }
+
+  // what to do next
+  let step, txt;
+  if (!d.box) { step = "Step 1 of 3 · Box"; txt = "<b>Drag on the camera</b> to draw a box around the 3DS screen that shows the Continue menu. Keep it tight: just the screen, not your hands or the table."; }
+  else if (!hasMarker) { step = "Step 2 of 3 · Marker"; txt = "Go to the <b>Continue menu</b>, then press <b>Set marker</b>."; }
+  else if (!d.line_set) { step = "Step 3 of 3 · Line"; txt = "Soft reset once. When the Continue menu is back, press <b>Set line</b> so it always gets past the line."; }
+  else {
+    step = d.paused ? "Paused" : "Looking for";
+    txt = "Every time this screen comes back, that's <b>+1</b>.";
+    if (d.marker_score > -1) txt += ` Continue last matched <b>${pct(d.marker_score)}</b>.`;
+    if (d.away_peak > -1) txt += ` Everything else: up to <b>${pct(d.away_peak)}</b>.`;
+  }
+  if (!live) txt = "Start the camera on the phone. " + txt;
+  $("stepLbl").textContent = step;
+  $("lookTxt").innerHTML = txt;
+}
+
+function offline() {
+  $("conn").textContent = "Counter not running";
+  $("conn").classList.remove("ok");
+  $("camView").classList.remove("live");
+  camLive = false;
+  setOff("down", el => { line(el, "big", "NO SIGNAL"); line(el, "small", "<b>The counter isn't running.</b> Double-click start.bat."); });
+}
+
+async function poll() {
+  try { render(await (await fetch("/state", { cache: "no-store" })).json()); }
+  catch (e) { offline(); }
+}
+setInterval(poll, 400); poll();
+
+function clock() { $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false }); }
+setInterval(clock, 1000); clock();
+
+// ---------------------------------------------------------------- hunt controls
+$("plus").onclick = () => post("/add", { n: 1 });
+$("minus").onclick = () => post("/add", { n: -1 });
+$("setBtn").onclick = () => {
+  const v = prompt("Set the count to:", st ? st.count : 0);
+  if (v !== null && v.trim() !== "" && !isNaN(+v)) post("/set", { count: Math.max(0, Math.floor(+v)) });
+};
+const pick = () => openPokemonPicker({
+  current: st && { dex: st.dex, name: st.name },
+  onPick: p => post("/set", { dex: p.dex, name: p.name }),
+});
+$("target").onclick = pick;
+$("spriteBtn").onclick = pick;
+$("newBtn").onclick = async () => {
+  if (!confirm(`Start a new hunt? The count goes back to 0 (it's ${st ? st.count.toLocaleString() : 0} now).`)) return;
+  await post("/set", { count: 0 });
+  pick();
+};
+$("odds").onchange = e => {
+  let v = e.target.value;
+  if (v === "custom") {
+    const c = prompt("Shiny odds: 1 in how many?", st ? Math.round(st.odds) : 8192);
+    if (c === null || isNaN(+c) || +c < 1) { if (st) render(st); return; }
+    v = +c;
+  }
+  post("/set", { odds: +v });
+  e.target.blur();
+};
+
+// ---------------------------------------------------------------- detection controls
+$("markBtn").onclick = async () => {
+  const r = await post("/det/marker");
+  if (r) note("Marker saved. Now soft reset once, and when the Continue menu is back, press <b>Set line</b>.");
+};
+$("lineBtn").onclick = async () => {
+  const r = await post("/det/line");
+  if (r) note(`Line set to <b>${Math.round(r.det.thr * 100)}%</b>, under what the Continue menu is matching right now, so it still gets past it if the 3DS moves a bit.` + (r.warning ? ` ${r.warning}` : ""), 14000);
+};
+$("pauseBtn").onclick = () => post("/det", { paused: !(st && st.det && st.det.paused) });
+$("thrRange").oninput = e => { $("thrVal").textContent = e.target.value + "%"; $("camTick").style.left = e.target.value + "%"; };
+$("thrRange").onchange = e => { post("/det", { thr: e.target.value / 100 }); e.target.blur(); };
+$("cdRange").oninput = e => { $("cdVal").textContent = e.target.value + " s"; };
+$("cdRange").onchange = e => { post("/det", { cd: +e.target.value }); e.target.blur(); };
+
+// drag on the camera to draw the box
+function relPos(e) {
+  const r = $("camView").getBoundingClientRect();
+  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+}
+const drawLayer = $("camDraw");
+drawLayer.addEventListener("pointerdown", e => {
+  if (!camLive) return;
+  drawing = { start: relPos(e) };
+  drawLayer.setPointerCapture(e.pointerId);
+});
+drawLayer.addEventListener("pointermove", e => {
+  if (!drawing) return;
+  const p = relPos(e), s = drawing.start;
+  drawing.box = { x: Math.min(p.x, s.x), y: Math.min(p.y, s.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) };
+  const b = drawing.box, el = $("camBox");
+  Object.assign(el.style, { left: b.x * 100 + "%", top: b.y * 100 + "%", width: b.w * 100 + "%", height: b.h * 100 + "%" });
+  el.classList.add("drawing");
+});
+drawLayer.addEventListener("pointerup", async () => {
+  if (!drawing) return;
+  const b = drawing.box;
+  $("camBox").classList.remove("drawing");
+  drawing = null;
+  if (!b || b.w < 0.03 || b.h < 0.03) { if (st) render(st); return; }
+  if (st && st.det && st.det.has_marker && !confirm("Drawing a new box clears the marker, so you'll need to set it again. OK?")) { render(st); return; }
+  const r = await post("/det", { box: b });
+  if (r) note("Box saved. Now go to the <b>Continue menu</b> and press <b>Set marker</b>.");
+});
+
+document.addEventListener("keydown", e => {
+  if (document.querySelector(".pk-backdrop")) return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  if (e.key === " " || e.key === "+" || e.key === "=") { e.preventDefault(); post("/add", { n: 1 }); }
+  if (e.key === "-" || e.key === "_") { e.preventDefault(); post("/add", { n: -1 }); }
+});
+</script>
+</body>
+</html>

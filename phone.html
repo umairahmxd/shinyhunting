@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Shiny Counter · Camera</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #start { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 650 17px system-ui, -apple-system, sans-serif;
+           padding: 18px 30px; border: 0; border-radius: 14px; background: #fff; color: #000; }
+  #msg { position: fixed; left: 16px; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); text-align: center; pointer-events: none;
+         font: 14px/1.45 system-ui, -apple-system, sans-serif; color: #fff; text-shadow: 0 1px 4px #000; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<button id="start" type="button">Start camera</button>
+<div id="msg">Point the phone at your 3DS. Everything else is on the PC.</div>
+
+<script>
+// This page is only a camera: it sends what it sees to the PC, and the PC
+// does all the watching and counting.
+const video = document.getElementById("video"), msg = document.getElementById("msg");
+const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+let fails = 0, busy = false;
+
+async function keepAwake() {
+  try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && video.srcObject) keepAwake(); });
+
+document.getElementById("start").onclick = async () => {
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    msg.textContent = "The camera only works on the https:// link the PC shows.";
+    return;
+  }
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    await video.play();
+  } catch (e) {
+    msg.textContent = `Couldn't open the camera (${e.name}). Allow camera access for this page and try again.`;
+    return;
+  }
+  document.getElementById("start").remove();
+  msg.textContent = "";
+  keepAwake();
+  setInterval(send, 120);
+};
+
+// send a picture about 8 times a second (short side 480 px)
+function send() {
+  if (busy || !video.videoWidth) return;
+  busy = true;
+  const k = 480 / Math.min(video.videoWidth, video.videoHeight);
+  const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.drawImage(video, 0, 0, w, h);
+  canvas.toBlob(blob => {
+    if (!blob) { busy = false; return; }
+    fetch("/frame", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob })
+      .then(r => { if (!r.ok) throw new Error(r.status); fails = 0; msg.textContent = ""; })
+      .catch(() => { if (++fails >= 5) msg.textContent = "Can't reach the PC. Is start.bat running, and is the phone on the same Wi-Fi?"; })
+      .finally(() => { busy = false; });
+  }, "image/jpeg", 0.72);
+}
+</script>
+</body>
+</html>

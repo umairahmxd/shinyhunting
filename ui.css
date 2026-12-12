@@ -1,0 +1,96 @@
+/* Shared look for the phone page and the PC tracker: black, white and grays only. */
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --raised: #121212;
+  --raised-2: #1b1b1b;
+  --line: #262626;
+  --line-2: #363636;
+  --dim: #5e5e5e;
+  --muted: #929292;
+  --text: #ececec;
+  --white: #ffffff;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --r: 10px;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--white); color: #000; }
+
+.eyebrow { font: 600 11px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+/* buttons */
+.btn {
+  appearance: none; font: 650 14px/1 var(--sans); letter-spacing: .01em; color: var(--text);
+  background: var(--raised-2); border: 1px solid var(--line-2); border-radius: var(--r);
+  padding: 15px 16px; cursor: pointer; transition: background .12s, border-color .12s, color .12s, transform .06s;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.btn:hover { background: #222; border-color: #474747; }
+.btn:active { transform: translateY(1px); }
+.btn:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+.btn:disabled { opacity: .35; cursor: default; transform: none; }
+.btn.primary { background: var(--white); border-color: var(--white); color: #000; }
+.btn.primary:hover { background: #dcdcdc; border-color: #dcdcdc; }
+.btn.ghost { background: transparent; }
+.btn.on { background: var(--white); border-color: var(--white); color: #000; }
+
+/* meters */
+.meter { position: relative; height: 6px; background: var(--line); border-radius: 3px; }
+.meter > .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--dim); transition: width .12s linear, background .12s; }
+.meter > .fill.on { background: var(--white); }
+.meter > .tick { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; }
+
+/* range sliders */
+input[type=range] { width: 100%; accent-color: var(--white); }
+
+/* the target (what you're hunting) */
+.target { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
+.target .target-name { display: block; font-weight: 800; letter-spacing: -.02em; line-height: 1.02; }
+.target.empty .target-name { color: var(--dim); }
+.target .change { display: inline-block; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line-2); padding-bottom: 2px; }
+.target:hover .change, .target:focus-visible .change { color: var(--text); border-color: var(--text); }
+.target:focus-visible { outline: none; }
+
+@keyframes bump { 0% { transform: scale(1.07); opacity: .55; } 100% { transform: none; opacity: 1; } }
+.bump { animation: bump .45s cubic-bezier(.2, .8, .2, 1); }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------------- Pokémon picker ---------------- */
+.pk-backdrop {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px;
+  background: rgba(0, 0, 0, .74); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: pk-in .12s ease-out;
+}
+@keyframes pk-in { from { opacity: 0; } }
+.pk-sheet {
+  width: min(440px, 100%); height: min(640px, 86vh); display: flex; flex-direction: column;
+  background: var(--raised); border: 1px solid var(--line-2); border-radius: 16px; overflow: hidden;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .7);
+}
+.pk-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 12px 0 18px; }
+.pk-close { background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 6px; }
+.pk-close:hover { color: var(--white); }
+.pk-search {
+  margin: 12px 16px 8px; padding: 12px 14px; font: 16px var(--sans); color: var(--text);
+  background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r); outline: none;
+}
+.pk-search:focus { border-color: var(--muted); }
+.pk-search::placeholder { color: var(--dim); }
+.pk-list { flex: 1; overflow-y: auto; padding: 0 8px 10px; overscroll-behavior: contain; }
+.pk-group {
+  position: sticky; top: 0; z-index: 1; background: var(--raised); padding: 12px 10px 6px;
+  font: 600 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
+}
+.pk-row {
+  display: flex; width: 100%; gap: 14px; align-items: baseline; padding: 10px; border: 0; border-radius: 8px;
+  background: none; color: var(--text); font: 15px var(--sans); text-align: left; cursor: pointer;
+}
+.pk-row.active { background: var(--raised-2); }
+.pk-row.current .pk-name::after { content: "hunting"; margin-left: 10px; font: 600 9px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 5px; vertical-align: 2px; }
+.pk-no { flex: none; width: 44px; font: 12px var(--mono); color: var(--dim); }
+.pk-empty { padding: 28px; text-align: center; color: var(--muted); }
